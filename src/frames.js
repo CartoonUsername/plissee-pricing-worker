@@ -27,6 +27,7 @@ export function makeFramePricer(CFG) {
     const quantity = Math.max(1, Math.min(99, Math.round(Number(raw.quantity) || 1)));
     let passepartout = false, holeHeight = null, holeWidth = null;
     if (raw.passepartout) {
+      if (design.id === "schattenfuge") throw new Error("Schattenfugenrahmen gibt es ohne Passepartout.");
       if (Math.max(height, width) > P.maxFrameHeightCm || Math.min(height, width) > P.maxFrameWidthCm) throw new Error("Passepartout ist nur bis " + P.maxFrameHeightCm + " x " + P.maxFrameWidthCm + " cm Falzmaß möglich.");
       holeHeight = round2(Number(raw.holeHeight));
       holeWidth = round2(Number(raw.holeWidth));
