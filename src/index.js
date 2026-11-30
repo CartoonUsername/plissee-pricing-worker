@@ -20,7 +20,22 @@ function json(data, status, headers) {
     headers: Object.assign({ "Content-Type": "application/json" }, headers || {})
   });
 }
-function computeUnitPrice(width, height, fabric, rail, bracket) {
+function tableNet(T, w, h) {
+  const x = Math.ceil(w - 1e-9);
+  let r = 0;
+  for (let i = 0; i < T.wStart.length; i++) {
+    if (T.wStart[i] <= x) r = i;
+    else break;
+  }
+  return Math.round(T.a[r] + T.g[r] * Math.max(h, T.minH));
+}
+function computeUnitPrice(width, height, fabric, rail, bracket, zb) {
+  if (PRICING.table) {
+    const T = PRICING.table, nm = String(fabric && fabric.name || ""), flat = T.flat && T.flat[nm] != null ? T.flat[nm] : null;
+    const mn = zb ? T.zbNet : 0, fn = flat == null ? Math.round((T.rate[nm.charAt(0)] || 0) * width * height / 1e4) : 0;
+    const gross = Math.round((tableNet(T, width, height) + mn + fn) * T.vat * 100) / 100 + (flat == null ? 0 : flat);
+    return Math.round(gross * T.factor * 100) / 100;
+  }
   const base = PRICING.rates.baseFee + width / 100 * PRICING.rates.pricePerMeterWidth + height / 100 * PRICING.rates.pricePerMeterHeight;
   const surcharge = (fabric ? fabric.surcharge : 0) + (rail ? rail.surcharge : 0) + (bracket ? bracket.surcharge : 0);
   const unit = Math.max(base + surcharge, PRICING.rates.minPrice);
@@ -42,7 +57,7 @@ function validateAndPrice(rawItem) {
   if (rawItem.railId && (!rail || rail.type !== "rail")) throw new Error("Unbekannte Schiene.");
   const bracket = rawItem.bracketId ? PRICING.items[rawItem.bracketId] : null;
   if (rawItem.bracketId && (!bracket || bracket.type !== "bracket")) throw new Error("Unbekannter Klemmträger.");
-  const unitPrice = computeUnitPrice(width, height, fabric, rail, bracket);
+  const unitPrice = computeUnitPrice(width, height, fabric, rail, bracket, rawItem.mount === "zb" || rawItem.type === "dach");
   const title = "Plissee " + width.toFixed(0) + "×" + height.toFixed(0) + " cm – " + fabric.name;
   const customAttributes = [
     { key: "Breite", value: width.toFixed(1) + " cm" },
@@ -51,14 +66,19 @@ function validateAndPrice(rawItem) {
   ];
   if (rail) customAttributes.push({ key: "Schiene", value: rail.name });
   if (bracket) customAttributes.push({ key: "Klemmträger", value: bracket.name });
-  if (rawItem.type === "tuer") customAttributes.push({ key: "Typ", value: "Glastür (bodentief)" });
+  if (rawItem.type === "tuer" || rawItem.type === "bodentief") customAttributes.push({ key: "Typ", value: "Bodentiefes Fenster" });
+  else if (rawItem.type === "dach") customAttributes.push({ key: "Typ", value: "Dachfenster" });
+  customAttributes.push({ key: "Montage", value: rawItem.mount === "zb" || rawItem.type === "dach" ? "Zum Bohren" : "Ohne Bohren" });
   if (rawItem.room) customAttributes.push({ key: "Raum", value: String(rawItem.room).slice(0, 60) });
   if (rawItem.note) customAttributes.push({ key: "Anmerkung", value: String(rawItem.note).slice(0, 500) });
+  const img = typeof rawItem.image === "string" && rawItem.image.length < 9e5 && /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(rawItem.image) ? rawItem.image : null;
   return {
     title,
     quantity,
     originalUnitPrice: unitPrice.toFixed(2),
-    customAttributes
+    customAttributes,
+    imageData: img,
+    kind: "plissee"
   };
 }
 const DRAFT_ORDER_MUTATION = `
@@ -239,7 +259,7 @@ async function createProductsBatch(env, token, lis, opts) {
         env,
         token,
         "mutation($input:[StagedUploadInput!]!){stagedUploadsCreate(input:$input){stagedTargets{url resourceUrl parameters{name value}} userErrors{field message}}}",
-        { input: withImg.map((i, k) => ({ resource: "PRODUCT_IMAGE", filename: "rahmen-" + i + ".jpg", mimeType: "image/jpeg", httpMethod: "POST", fileSize: String(bins[k].length) })) }
+        { input: withImg.map((i, k) => ({ resource: "PRODUCT_IMAGE", filename: (lis[i].kind === "plissee" ? "plissee-" : "rahmen-") + i + ".jpg", mimeType: "image/jpeg", httpMethod: "POST", fileSize: String(bins[k].length) })) }
       );
       userErr(st.stagedUploadsCreate);
       const targets = st.stagedUploadsCreate.stagedTargets;
@@ -247,7 +267,7 @@ async function createProductsBatch(env, token, lis, opts) {
         try {
           const target = targets[k], form = new FormData();
           for (const p of target.parameters) form.append(p.name, p.value);
-          form.append("file", new Blob([bins[k]], { type: "image/jpeg" }), "rahmen-" + i + ".jpg");
+          form.append("file", new Blob([bins[k]], { type: "image/jpeg" }), (lis[i].kind === "plissee" ? "plissee-" : "rahmen-") + i + ".jpg");
           const up = await fetch(target.url, { method: "POST", body: form });
           if (!up.ok) throw new Error("Bild-Upload " + up.status);
           media[i] = [{ originalSource: target.resourceUrl, mediaContentType: "IMAGE", alt: lis[i].title }];
@@ -267,7 +287,7 @@ async function createProductsBatch(env, token, lis, opts) {
     todo.forEach((i, k) => {
       decl2.push("$p" + k + ":ProductCreateInput!", "$m" + k + ":[CreateMediaInput!]");
       body2.push("a" + k + ":productCreate(product:$p" + k + ",media:$m" + k + "){product{id variants(first:1){nodes{id}}} userErrors{field message}}");
-      vars2["p" + k] = { title: lis[i].title, status, vendor: "emscraft24", productType: "Bilderrahmen nach Maß (Konfigurator)", tags: ["konfigurator-auto"], metafields: [{ namespace: "seo", key: "hidden", type: "number_integer", value: "1" }] };
+      vars2["p" + k] = { title: lis[i].title, status, vendor: "emscraft24", productType: lis[i].kind === "plissee" ? "Plissee nach Maß (Konfigurator)" : "Bilderrahmen nach Maß (Konfigurator)", tags: ["konfigurator-auto"], metafields: [{ namespace: "seo", key: "hidden", type: "number_integer", value: "1" }] };
       if (media[i]) vars2["m" + k] = media[i];
     });
     return adminGql(env, token, "mutation(" + decl2.join(",") + "){" + body2.join(" ") + "}", vars2);
@@ -342,6 +362,184 @@ async function createProductsBatch(env, token, lis, opts) {
   }
   return out;
 }
+const CONTAINER_TAG = "konfigurator-plissee-sammel";
+const BASE_VARIANT = "Grundeintrag";
+let CONTAINER_ID = null, CONTAINER_PUBLISHED = null, COUNT_AT = 0, COUNT_VAL = 0;
+async function plisseeContainer(env, token, publicationId) {
+  let id = CONTAINER_ID;
+  if (!id) {
+    const q = await adminGql(env, token, "query($q:String!){products(first:1,query:$q){nodes{id}}}", { q: "tag:" + CONTAINER_TAG });
+    if (q.products.nodes.length) id = q.products.nodes[0].id;
+  }
+  if (!id) {
+    const mk = (status) => adminGql(
+      env,
+      token,
+      "mutation($p:ProductCreateInput!){productCreate(product:$p){product{id variants(first:1){nodes{id}}} userErrors{field message}}}",
+      { p: { title: "Plissee nach Maß", status, vendor: "emscraft24", productType: "Plissee nach Maß (Konfigurator)", tags: [CONTAINER_TAG], productOptions: [{ name: "Konfiguration", values: [{ name: BASE_VARIANT }] }], descriptionHtml: "Technisches Sammelprodukt: enthält die vom Konfigurator angelegten Plissee-Positionen als Varianten. Bitte nicht löschen.", metafields: [{ namespace: "seo", key: "hidden", type: "number_integer", value: "1" }] } }
+    );
+    let r = await mk("UNLISTED");
+    if (r.productCreate.userErrors && r.productCreate.userErrors.length) r = await mk("ACTIVE");
+    userErr(r.productCreate);
+    id = r.productCreate.product.id;
+    try {
+      await adminGql(
+        env,
+        token,
+        "mutation($id:ID!,$v:[ProductVariantsBulkInput!]!){productVariantsBulkUpdate(productId:$id,variants:$v){userErrors{field message}}}",
+        { id, v: [{ id: r.productCreate.product.variants.nodes[0].id, price: "9999.00", inventoryPolicy: "DENY", inventoryItem: { tracked: true } }] }
+      );
+    } catch (e) {
+    }
+  }
+  CONTAINER_ID = id;
+  if (publicationId && CONTAINER_PUBLISHED !== id + "|" + publicationId) {
+    const pr = await adminGql(env, token, "mutation($id:ID!,$in:[PublicationInput!]!){publishablePublish(id:$id,input:$in){userErrors{field message}}}", { id, in: [{ publicationId }] });
+    userErr(pr.publishablePublish);
+    CONTAINER_PUBLISHED = id + "|" + publicationId;
+  }
+  return id;
+}
+async function createVariantsBatch(env, token, lis, opts) {
+  opts = opts || {};
+  const n = lis.length, out = new Array(n).fill(null), src = new Array(n).fill(null), notes = [];
+  const fail = (i, e) => {
+    if (!out[i]) out[i] = { error: String(e && e.message || e).slice(0, 250) };
+  };
+  const withImg = [];
+  lis.forEach((l, i) => {
+    if (l.imageData) withImg.push(i);
+  });
+  const uploadAll = async () => {
+    if (!withImg.length) return;
+    try {
+      const bins = withImg.map((i) => {
+        const bin = atob(lis[i].imageData.split(",")[1]), bytes = new Uint8Array(bin.length);
+        for (let k = 0; k < bin.length; k++) bytes[k] = bin.charCodeAt(k);
+        return bytes;
+      });
+      const st = await adminGql(
+        env,
+        token,
+        "mutation($input:[StagedUploadInput!]!){stagedUploadsCreate(input:$input){stagedTargets{url resourceUrl parameters{name value}} userErrors{field message}}}",
+        { input: withImg.map((i, k) => ({ resource: "PRODUCT_IMAGE", filename: "plissee-" + i + ".jpg", mimeType: "image/jpeg", httpMethod: "POST", fileSize: String(bins[k].length) })) }
+      );
+      userErr(st.stagedUploadsCreate);
+      const targets = st.stagedUploadsCreate.stagedTargets;
+      await Promise.all(withImg.map(async (i, k) => {
+        try {
+          const target = targets[k], form = new FormData();
+          for (const p of target.parameters) form.append(p.name, p.value);
+          form.append("file", new Blob([bins[k]], { type: "image/jpeg" }), "plissee-" + i + ".jpg");
+          const up = await fetch(target.url, { method: "POST", body: form });
+          if (!up.ok) throw new Error("Bild-Upload " + up.status);
+          src[i] = target.resourceUrl;
+        } catch (e) {
+          notes.push("Upload: " + String(e.message || e).slice(0, 80));
+          if (opts.requireImage) fail(i, e);
+        }
+      }));
+    } catch (e) {
+      notes.push("Staged: " + String(e.message || e).slice(0, 80));
+      if (opts.requireImage) withImg.forEach((i) => fail(i, e));
+    }
+  };
+  const uploadP = uploadAll();
+  const todo = [];
+  for (let i = 0; i < n; i++) if (!out[i]) todo.push(i);
+  if (!todo.length) return out;
+  const code = () => Math.random().toString(36).slice(2, 6).toUpperCase();
+  const names = todo.map((i) => String(lis[i].title).replace(/^Plissee\s*/, "") + " · Nr. " + code());
+  const attempt = async () => {
+    const pid = await plisseeContainer(env, token, opts.publicationId);
+    if (Date.now() - COUNT_AT > 60000) {
+      const vc = await adminGql(env, token, "query($id:ID!){product(id:$id){variantsCount{count}}}", { id: pid });
+      COUNT_AT = Date.now();
+      COUNT_VAL = vc.product && vc.product.variantsCount ? vc.product.variantsCount.count : 0;
+    }
+    if (COUNT_VAL > 1800) throw new Error("Zu viele offene Positionen");
+    const variants = todo.map((i, k) => {
+      const v = { optionValues: [{ optionName: "Konfiguration", name: names[k] }], price: lis[i].originalUnitPrice, inventoryPolicy: "CONTINUE", inventoryItem: { tracked: false } };
+      return v;
+    });
+    const r = await adminGql(
+      env,
+      token,
+      "mutation($id:ID!,$v:[ProductVariantsBulkInput!]!){productVariantsBulkCreate(productId:$id,variants:$v){productVariants{id} userErrors{field message}}}",
+      { id: pid, v: variants }
+    );
+    userErr(r.productVariantsBulkCreate);
+    return { pid, made: r.productVariantsBulkCreate.productVariants };
+  };
+  let res;
+  try {
+    res = await attempt();
+  } catch (e) {
+    CONTAINER_ID = null;
+    try {
+      res = await attempt();
+    } catch (e2) {
+      todo.forEach((i) => fail(i, e2));
+      return out;
+    }
+  }
+  todo.forEach((i, k) => {
+    const v = res.made[k];
+    if (v && v.id) out[i] = { productId: res.pid, variantId: v.id };
+    else fail(i, "Variante nicht angelegt");
+  });
+  const mediaTask = async () => {
+    await uploadP;
+    const withMedia = todo.filter((i) => src[i] && out[i] && !out[i].error);
+    if (withMedia.length) {
+      try {
+        const pid = res.pid;
+        const cm = await adminGql(
+          env,
+          token,
+          "mutation($id:ID!,$m:[CreateMediaInput!]!){productCreateMedia(productId:$id,media:$m){media{id status} mediaUserErrors{field message}}}",
+          { id: pid, m: withMedia.map((i) => ({ originalSource: src[i], mediaContentType: "IMAGE", alt: lis[i].title })) }
+        );
+        const errs = cm.productCreateMedia.mediaUserErrors;
+        if (errs && errs.length) throw new Error(errs.map((x) => x.message).join("; "));
+        const ids = cm.productCreateMedia.media.map((m) => m.id);
+        const ready = new Set();
+        for (let round = 0; round < 14 && ready.size < ids.length; round++) {
+          const d = await adminGql(env, token, "query($ids:[ID!]!){nodes(ids:$ids){... on MediaImage{id status}}}", { ids });
+          for (const nd of d.nodes) if (nd && (nd.status === "READY" || nd.status === "FAILED")) ready.add(nd.id);
+          if (ready.size < ids.length) await new Promise((r) => setTimeout(r, 400));
+        }
+        const vm = [];
+        withMedia.forEach((i, k) => {
+          if (ids[k] && ready.has(ids[k])) vm.push({ variantId: out[i].variantId, mediaIds: [ids[k]] });
+        });
+        if (vm.length) {
+          const ap = await adminGql(env, token, "mutation($id:ID!,$vm:[ProductVariantAppendMediaInput!]!){productVariantAppendMedia(productId:$id,variantMedia:$vm){userErrors{field message}}}", { id: pid, vm });
+          userErr(ap.productVariantAppendMedia);
+        }
+        notes.push(vm.length + " von " + withMedia.length + " Bildern angehängt");
+      } catch (e) {
+        notes.push("Bild: " + String(e.message || e).slice(0, 120));
+      }
+    } else if (withImg.length) notes.push("kein Bild hochgeladen");
+    opts.note = notes.join(" | ");
+  };
+  if (opts.requireImage) {
+    await uploadP;
+    withImg.forEach((i) => {
+      if (!src[i]) out[i] = { error: "Bild nicht hochgeladen" };
+    });
+  }
+  if (opts.waitMedia !== false || !opts.ctx) await mediaTask();
+  else {
+    opts.async = true;
+    opts.ctx.waitUntil(mediaTask());
+  }
+  return out;
+}
+function createLineProducts(env, token, lis, opts) {
+  return lis.length && lis.every((l) => l.kind === "plissee") ? createVariantsBatch(env, token, lis, opts) : createProductsBatch(env, token, lis, opts);
+}
 let PUBLICATION_CACHE = null;
 async function onlineStorePublicationId(env, token) {
   if (PUBLICATION_CACHE) return PUBLICATION_CACHE;
@@ -366,7 +564,7 @@ async function withProductImages(env, lineItems) {
   });
   let res = [], firstErr = null;
   try {
-    res = await createProductsBatch(env, token, idx.map((i) => lineItems[i]), { requireImage: true, waitMedia: true });
+    res = await createLineProducts(env, token, idx.map((i) => lineItems[i]), { requireImage: true, waitMedia: true });
   } catch (e) {
     firstErr = e.message;
   }
@@ -421,6 +619,29 @@ async function deleteAutoProduct(env, token, gid) {
   userErr(r.productDelete);
   return true;
 }
+async function deleteVariants(env, token, productId, variantIds) {
+  for (let k = 0; k < variantIds.length; k += 100) {
+    const r = await adminGql(env, token, "mutation($id:ID!,$v:[ID!]!){productVariantsBulkDelete(productId:$id,variantsIds:$v){userErrors{field message}}}", { id: productId, v: variantIds.slice(k, k + 100) });
+    userErr(r.productVariantsBulkDelete);
+  }
+}
+async function cleanupOldVariants(env, token) {
+  const q = await adminGql(env, token, "query($q:String!){products(first:1,query:$q){nodes{id}}}", { q: "tag:" + CONTAINER_TAG });
+  if (!q.products.nodes.length) return 0;
+  const pid = q.products.nodes[0].id, cutoff = Date.now() - CLEANUP_DAYS * 864e5, old = [];
+  let after = null;
+  for (let page = 0; page < 6; page++) {
+    const d = await adminGql(env, token, "query($id:ID!,$after:String){product(id:$id){variants(first:250,after:$after){nodes{id title createdAt} pageInfo{hasNextPage endCursor}}}}", { id: pid, after });
+    const v = d.product.variants;
+    v.nodes.forEach((x) => {
+      if (x.title !== BASE_VARIANT && new Date(x.createdAt).getTime() < cutoff) old.push(x.id);
+    });
+    if (!v.pageInfo.hasNextPage) break;
+    after = v.pageInfo.endCursor;
+  }
+  if (old.length) await deleteVariants(env, token, pid, old);
+  return old.length;
+}
 async function handleOrderWebhook(request, env, ctx) {
   const raw = await request.arrayBuffer();
   const ok = await verifyShopifyWebhook(raw, request.headers.get("X-Shopify-Hmac-Sha256"), env.SHOPIFY_CLIENT_SECRET);
@@ -431,14 +652,25 @@ async function handleOrderWebhook(request, env, ctx) {
   } catch (e) {
     return new Response("kein JSON", { status: 400 });
   }
-  const ids = [...new Set((order.line_items || []).map((l) => l.product_id).filter(Boolean))];
+  const byProduct = {};
+  (order.line_items || []).forEach((l) => {
+    if (!l.product_id) return;
+    (byProduct[l.product_id] = byProduct[l.product_id] || []).push(l.variant_id);
+  });
+  const ids = Object.keys(byProduct);
   if (ids.length) {
     ctx.waitUntil((async () => {
       await new Promise((r) => setTimeout(r, ORDER_DELETE_DELAY_MS));
       const token = await getAccessToken(env);
       for (const id of ids) {
         try {
-          await deleteAutoProduct(env, token, "gid://shopify/Product/" + id);
+          const gid = "gid://shopify/Product/" + id;
+          const pd = await adminGql(env, token, "query($id:ID!){product(id:$id){tags}}", { id: gid });
+          if (pd.product && pd.product.tags.includes(CONTAINER_TAG)) {
+            await deleteVariants(env, token, gid, byProduct[id].filter(Boolean).map((v) => "gid://shopify/ProductVariant/" + v));
+          } else {
+            await deleteAutoProduct(env, token, gid);
+          }
         } catch (e) {
         }
       }
@@ -482,6 +714,11 @@ async function scheduledJob(env) {
     out.geloescht = await cleanupOldAutoProducts(env, token);
   } catch (e) {
     out.cleanup = "Fehler: " + String(e.message || e).slice(0, 120);
+  }
+  try {
+    out.variantenGeloescht = await cleanupOldVariants(env, token);
+  } catch (e) {
+    out.variantenCleanup = "Fehler: " + String(e.message || e).slice(0, 120);
   }
   console.log("Aufräum-Job", JSON.stringify(out));
   return out;
@@ -601,11 +838,12 @@ export default {
       return json({ error: err.message }, 400, corsHeaders);
     }
     let cartNote;
-    if (isFrames && body.mode === "cart") {
-      if (lineItems.length > 5) return json({ error: "Bitte höchstens 5 Rahmen je Anfrage." }, 400, corsHeaders);
+    if (body.mode === "cart") {
+      if (lineItems.length > 5) return json({ error: "Bitte höchstens 5 Positionen je Anfrage." }, 400, corsHeaders);
       try {
         const token = await getAccessToken(env), publicationId = await onlineStorePublicationId(env, token);
-        const made = await createProductsBatch(env, token, lineItems, { publicationId, waitMedia: false });
+        const copts = { publicationId, ctx, waitMedia: !!body.prepare };
+        const made = await createLineProducts(env, token, lineItems, copts);
         const bad = made.find((m) => !m || m.error);
         if (bad) throw new Error(bad && bad.error || "Produkt nicht angelegt");
         const lines = lineItems.map((l, i) => {
@@ -613,14 +851,15 @@ export default {
           for (const a of l.customAttributes) props[a.key] = a.value;
           return { variantId: Number(String(made[i].variantId).split("/").pop()), quantity: l.quantity, properties: props, title: l.title, hasImage: !!l.imageData };
         });
-        return json({ mode: "cart", lines }, 200, corsHeaders);
+        return json({ mode: "cart", lines, imageNote: copts.note, imageAsync: !!copts.async }, 200, corsHeaders);
       } catch (err) {
         cartNote = String(err.message || err).slice(0, 250);
+        if (body.prepare || body.fast) return json({ error: cartNote }, 502, corsHeaders);
       }
     }
     try {
       let note;
-      if (isFrames) {
+      if (lineItems.some((l) => l.imageData)) {
         const r = await withProductImages(env, lineItems);
         lineItems = r.lines;
         note = r.note;
