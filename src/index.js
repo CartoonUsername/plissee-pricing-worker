@@ -842,7 +842,7 @@ export default {
       if (lineItems.length > 5) return json({ error: "Bitte höchstens 5 Positionen je Anfrage." }, 400, corsHeaders);
       try {
         const token = await getAccessToken(env), publicationId = await onlineStorePublicationId(env, token);
-        const copts = { publicationId, ctx, waitMedia: !!body.prepare };
+        const copts = { publicationId, ctx, waitMedia: false };
         const made = await createLineProducts(env, token, lineItems, copts);
         const bad = made.find((m) => !m || m.error);
         if (bad) throw new Error(bad && bad.error || "Produkt nicht angelegt");
