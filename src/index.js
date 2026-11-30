@@ -58,12 +58,20 @@ function validateAndPrice(rawItem) {
   const bracket = rawItem.bracketId ? PRICING.items[rawItem.bracketId] : null;
   if (rawItem.bracketId && (!bracket || bracket.type !== "bracket")) throw new Error("Unbekannter Klemmträger.");
   const unitPrice = computeUnitPrice(width, height, fabric, rail, bracket, rawItem.mount === "zb" || rawItem.type === "dach");
-  const title = "Plissee " + width.toFixed(0) + "×" + height.toFixed(0) + " cm – " + fabric.name;
+  const cleanLabel = (v) => {
+    if (typeof v !== "string") return "";
+    const t = v.trim().slice(0, 40);
+    return /^[\p{L}0-9 .\-–]+$/u.test(t) ? t : "";
+  };
+  const colorLabel = cleanLabel(rawItem.fabricColor), lightLabel = cleanLabel(rawItem.fabricLight);
+  const title = "Plissee " + width.toFixed(0) + "×" + height.toFixed(0) + " cm – " + (colorLabel ? colorLabel + " (" + fabric.name + ")" : fabric.name);
   const customAttributes = [
     { key: "Breite", value: width.toFixed(1) + " cm" },
     { key: "Höhe", value: height.toFixed(1) + " cm" },
     { key: "Stoff", value: fabric.name }
   ];
+  if (colorLabel) customAttributes.push({ key: "Farbe", value: colorLabel });
+  if (lightLabel) customAttributes.push({ key: "Licht", value: lightLabel });
   if (rail) customAttributes.push({ key: "Schiene", value: rail.name });
   if (bracket) customAttributes.push({ key: "Klemmträger", value: bracket.name });
   if (rawItem.type === "tuer" || rawItem.type === "bodentief") customAttributes.push({ key: "Typ", value: "Bodentiefes Fenster" });
