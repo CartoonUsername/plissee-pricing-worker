@@ -63,7 +63,7 @@ function validateAndPrice(rawItem) {
     const t = v.trim().slice(0, 40);
     return /^[\p{L}0-9 .\-–]+$/u.test(t) ? t : "";
   };
-  const colorLabel = cleanLabel(rawItem.fabricColor), lightLabel = cleanLabel(rawItem.fabricLight);
+  const colorLabel = cleanLabel(rawItem.fabricColor), lightLabel = cleanLabel(rawItem.fabricLight), designLabel = cleanLabel(rawItem.fabricDesign);
   const title = "Plissee " + width.toFixed(0) + "×" + height.toFixed(0) + " cm – " + (colorLabel ? colorLabel + " (" + fabric.name + ")" : fabric.name);
   const customAttributes = [
     { key: "Breite", value: width.toFixed(1) + " cm" },
@@ -72,6 +72,13 @@ function validateAndPrice(rawItem) {
   ];
   if (colorLabel) customAttributes.push({ key: "Farbe", value: colorLabel });
   if (lightLabel) customAttributes.push({ key: "Licht", value: lightLabel });
+  const zbMount = rawItem.mount === "zb" || rawItem.type === "dach";
+  const railShort = { "Anthrazit": "AN", "Weiß": "WS", "Silber": "SI", "Braun": "BR" };
+  const skuPart = (x) => x ? (railShort[x.name] || String(x.name).replace(/[^A-Za-z0-9]/g, "").slice(0, 3).toUpperCase()) : "XX";
+  const sku = ["PL", String(fabric.name).replace(/[^A-Za-z0-9]/g, ""), Math.round(width * 10) + "x" + Math.round(height * 10), zbMount ? "ZB" : "OB", "S" + skuPart(rail), "H" + skuPart(bracket)].join("-");
+  const supplier = [(designLabel ? designLabel + " " : "") + fabric.name, rail ? "Schiene " + rail.name : "", bracket ? "Halter " + bracket.name : "", width.toFixed(1) + " × " + height.toFixed(1) + " cm", zbMount ? "zum Bohren" : "ohne Bohren", rawItem.type === "dach" ? "Dachfenster" : rawItem.type === "tuer" || rawItem.type === "bodentief" ? "bodentief" : ""].filter(Boolean).join(" · ");
+  customAttributes.push({ key: "_Lieferant", value: supplier });
+  customAttributes.push({ key: "_SKU", value: sku });
   if (rail) customAttributes.push({ key: "Schiene", value: rail.name });
   if (bracket) customAttributes.push({ key: "Klemmträger", value: bracket.name });
   if (rawItem.type === "tuer" || rawItem.type === "bodentief") customAttributes.push({ key: "Typ", value: "Bodentiefes Fenster" });
@@ -86,6 +93,7 @@ function validateAndPrice(rawItem) {
     originalUnitPrice: unitPrice.toFixed(2),
     customAttributes,
     imageData: img,
+    sku,
     kind: "plissee"
   };
 }
@@ -467,7 +475,7 @@ async function createVariantsBatch(env, token, lis, opts) {
     }
     if (COUNT_VAL > 1800) throw new Error("Zu viele offene Positionen");
     const variants = todo.map((i, k) => {
-      const v = { optionValues: [{ optionName: "Konfiguration", name: names[k] }], price: lis[i].originalUnitPrice, inventoryPolicy: "CONTINUE", inventoryItem: { tracked: false } };
+      const v = { optionValues: [{ optionName: "Konfiguration", name: names[k] }], price: lis[i].originalUnitPrice, inventoryPolicy: "CONTINUE", inventoryItem: lis[i].sku ? { tracked: false, sku: lis[i].sku } : { tracked: false } };
       return v;
     });
     const r = await adminGql(
