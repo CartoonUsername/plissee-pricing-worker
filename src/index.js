@@ -617,6 +617,9 @@ async function createDraftOrder(env, lineItems) {
 }
 const AUTO_TAG = "konfigurator-auto";
 const CLEANUP_DAYS = 3;
+const CART_KEEP_DAYS = 14;
+const UNCONFIRMED_MIN = 90;
+const CONFIRM_NS = "konfigurator", CONFIRM_KEY = "warenkorb_am";
 const ORDER_DELETE_DELAY_MS = 2e4;
 async function verifyShopifyWebhook(rawBody, hmacB64, secret) {
   if (!hmacB64 || !secret) return false;
@@ -644,19 +647,36 @@ async function deleteVariants(env, token, productId, variantIds) {
 async function cleanupOldVariants(env, token) {
   const q = await adminGql(env, token, "query($q:String!){products(first:1,query:$q){nodes{id}}}", { q: "tag:" + CONTAINER_TAG });
   if (!q.products.nodes.length) return 0;
-  const pid = q.products.nodes[0].id, cutoff = Date.now() - CLEANUP_DAYS * 864e5, old = [];
+  const pid = q.products.nodes[0].id, now = Date.now(), old = [];
   let after = null;
   for (let page = 0; page < 6; page++) {
-    const d = await adminGql(env, token, "query($id:ID!,$after:String){product(id:$id){variants(first:250,after:$after){nodes{id title createdAt} pageInfo{hasNextPage endCursor}}}}", { id: pid, after });
+    const d = await adminGql(env, token, "query($id:ID!,$after:String){product(id:$id){variants(first:250,after:$after){nodes{id title createdAt metafield(namespace:\"" + CONFIRM_NS + "\",key:\"" + CONFIRM_KEY + "\"){value}} pageInfo{hasNextPage endCursor}}}}", { id: pid, after });
     const v = d.product.variants;
     v.nodes.forEach((x) => {
-      if (x.title !== BASE_VARIANT && new Date(x.createdAt).getTime() < cutoff) old.push(x.id);
+      if (x.title === BASE_VARIANT) return;
+      const age = now - new Date(x.createdAt).getTime();
+      const limit = x.metafield ? CART_KEEP_DAYS * 864e5 : UNCONFIRMED_MIN * 6e4;
+      if (age > limit) old.push(x.id);
     });
     if (!v.pageInfo.hasNextPage) break;
     after = v.pageInfo.endCursor;
   }
   if (old.length) await deleteVariants(env, token, pid, old);
   return old.length;
+}
+async function confirmVariants(env, token, ids) {
+  const stamp = new Date().toISOString();
+  let n = 0;
+  for (const raw of ids.slice(0, 10)) {
+    const gid = "gid://shopify/ProductVariant/" + String(raw).replace(/\D/g, "");
+    const d = await adminGql(env, token, "query($id:ID!){productVariant(id:$id){id title product{id tags}}}", { id: gid });
+    const v = d.productVariant;
+    if (!v || !v.product.tags.includes(CONTAINER_TAG)) continue;
+    const r = await adminGql(env, token, "mutation($m:[MetafieldsSetInput!]!){metafieldsSet(metafields:$m){userErrors{field message}}}", { m: [{ ownerId: gid, namespace: CONFIRM_NS, key: CONFIRM_KEY, type: "single_line_text_field", value: stamp }] });
+    userErr(r.metafieldsSet);
+    n++;
+  }
+  return n;
 }
 async function handleOrderWebhook(request, env, ctx) {
   const raw = await request.arrayBuffer();
@@ -842,6 +862,18 @@ export default {
       body = await request.json();
     } catch (e) {
       return json({ error: "Ungültiges JSON." }, 400, corsHeaders);
+    }
+    if (body.mode === "confirm") {
+      const ids = Array.isArray(body.variantIds) ? body.variantIds.filter((x) => /^\d{6,20}$/.test(String(x))) : [];
+      if (!ids.length) return json({ error: "Keine Varianten." }, 400, corsHeaders);
+      ctx.waitUntil((async () => {
+        try {
+          await confirmVariants(env, await getAccessToken(env), ids);
+        } catch (e) {
+          console.log("confirm", String(e.message || e).slice(0, 200));
+        }
+      })());
+      return json({ ok: true }, 200, corsHeaders);
     }
     const rawItems = Array.isArray(body.items) ? body.items : [];
     if (!rawItems.length || rawItems.length > 30) {

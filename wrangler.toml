@@ -11,6 +11,6 @@ SHOPIFY_SHOP_DOMAIN = "b8x6hc-0h.myshopify.com"
 WORKER_URL = "https://plissee-pricing-worker.bessambaschar.workers.dev"
 ALLOWED_ORIGIN = "https://emscraft24.de,https://www.emscraft24.de"
 
-# Aufräum-Job: stündlich (legt den Bestell-Webhook bei Bedarf an, löscht nicht gekaufte Auto-Produkte nach 3 Tagen)
+# Aufräum-Job: alle 15 Minuten (legt den Bestell-Webhook bei Bedarf an, löscht nicht bestätigte Varianten nach 90 Minuten, bestätigte nach 14 Tagen)
 [triggers]
-crons = ["17 * * * *"]
+crons = ["*/15 * * * *"]
