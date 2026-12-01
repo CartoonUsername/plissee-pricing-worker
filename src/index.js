@@ -618,7 +618,7 @@ async function createDraftOrder(env, lineItems) {
 const AUTO_TAG = "konfigurator-auto";
 const CLEANUP_DAYS = 3;
 const CART_KEEP_DAYS = 14;
-const UNCONFIRMED_MIN = 90;
+const UNCONFIRMED_MIN = 1440;
 const CONFIRM_NS = "konfigurator", CONFIRM_KEY = "warenkorb_am";
 const ORDER_DELETE_DELAY_MS = 2e4;
 async function verifyShopifyWebhook(rawBody, hmacB64, secret) {
