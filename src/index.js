@@ -662,7 +662,41 @@ async function cleanupOldVariants(env, token) {
     after = v.pageInfo.endCursor;
   }
   if (old.length) await deleteVariants(env, token, pid, old);
+  try {
+    await cleanupOrphanMedia(env, token, pid);
+  } catch (e) {
+    console.log("media-cleanup", String(e.message || e).slice(0, 160));
+  }
   return old.length;
+}
+async function cleanupOrphanMedia(env, token, pid) {
+  const used = new Set();
+  let after = null;
+  for (let page = 0; page < 10; page++) {
+    const d = await adminGql(env, token, "query($id:ID!,$after:String){product(id:$id){variants(first:250,after:$after){nodes{media(first:3){nodes{id}}} pageInfo{hasNextPage endCursor}}}}", { id: pid, after });
+    const v = d.product.variants;
+    v.nodes.forEach((x) => x.media.nodes.forEach((m) => used.add(m.id)));
+    if (!v.pageInfo.hasNextPage) break;
+    after = v.pageInfo.endCursor;
+  }
+  const orphans = [], now = Date.now();
+  after = null;
+  for (let page = 0; page < 30; page++) {
+    const d = await adminGql(env, token, "query($id:ID!,$after:String){product(id:$id){media(first:100,after:$after){nodes{id ... on MediaImage{createdAt}} pageInfo{hasNextPage endCursor}}}}", { id: pid, after });
+    const m = d.product.media;
+    m.nodes.forEach((x) => {
+      if (!x.id || used.has(x.id)) return;
+      if (now - new Date(x.createdAt).getTime() < 20 * 6e4) return;
+      orphans.push(x.id);
+    });
+    if (!m.pageInfo.hasNextPage) break;
+    after = m.pageInfo.endCursor;
+  }
+  for (let k = 0; k < orphans.length; k += 100) {
+    const r = await adminGql(env, token, "mutation($ids:[ID!]!){fileDelete(fileIds:$ids){userErrors{field message}}}", { ids: orphans.slice(k, k + 100) });
+    userErr(r.fileDelete);
+  }
+  return orphans.length;
 }
 async function confirmVariants(env, token, ids) {
   const stamp = new Date().toISOString();
