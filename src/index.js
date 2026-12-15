@@ -811,7 +811,7 @@ async function plentyJob(env) {
       } catch (e) {
       }
     }
-    if (r.status || r.offen || r.fehler.length) console.log("Plenty-Namen", JSON.stringify(r.status || { offen: r.offen, geaendert: r.geaendert, uebersprungen: r.uebersprungen, fehler: r.fehler }));
+    if (r.status || r.offen || r.fehler.length) console.log("Plenty-Namen", JSON.stringify(r.status || { offen: r.offen, geaendert: r.geaendert, statusGesetzt: r.statusGesetzt, uebersprungen: r.uebersprungen, fehler: r.fehler }));
     return r;
   } catch (e) {
     console.log("Plenty-Namen Fehler", String(e.message || e).slice(0, 160));

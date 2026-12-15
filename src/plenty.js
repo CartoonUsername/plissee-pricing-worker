@@ -63,7 +63,9 @@ export async function syncPlentyOrders(env, loadShopifyOrder, opts) {
   const res = await fetch(url, { headers: h });
   if (!res.ok) throw new Error("Plenty-Aufträge " + res.status);
   const list = (await res.json()).entries || [];
-  const result = { geprueft: list.length, offen: 0, geaendert: 0, uebersprungen: 0, fehler: [], plan: [] };
+  const importStatus = Number(env.PLENTY_IMPORT_STATUS || 4);
+  const targetStatus = env.PLENTY_PLISSEE_STATUS ? Number(env.PLENTY_PLISSEE_STATUS) : null;
+  const result = { geprueft: list.length, offen: 0, geaendert: 0, statusGesetzt: 0, uebersprungen: 0, fehler: [], plan: [] };
   for (const order of list) {
     const bare = (order.orderItems || []).filter((it) => it.typeId === 9 && String(it.orderItemName || "").trim().toLowerCase() === BARE_NAME);
     if (!bare.length) continue;
@@ -88,11 +90,17 @@ export async function syncPlentyOrders(env, loadShopifyOrder, opts) {
         updates.push({ id: it.id, orderItemName: buildItemName(line) });
       }
       if (!updates.length) continue;
-      result.plan.push({ orderId: order.id, updates });
+      const setStatus = targetStatus !== null && Number(order.statusId) === importStatus;
+      result.plan.push({ orderId: order.id, updates, status: setStatus ? targetStatus : null });
       if (o.dryRun) continue;
       const put = await fetch(base + "/rest/orders/" + order.id, { method: "PUT", headers: h, body: JSON.stringify({ orderItems: updates }) });
       if (!put.ok) throw new Error("Plenty-Änderung " + put.status + " " + (await put.text()).slice(0, 120));
       result.geaendert += updates.length;
+      if (setStatus) {
+        const st = await fetch(base + "/rest/orders/" + order.id, { method: "PUT", headers: h, body: JSON.stringify({ statusId: targetStatus }) });
+        if (!st.ok) throw new Error("Plenty-Status " + st.status + " " + (await st.text()).slice(0, 120));
+        result.statusGesetzt++;
+      }
     } catch (e) {
       result.fehler.push(order.id + ": " + String(e.message || e).slice(0, 140));
     }
