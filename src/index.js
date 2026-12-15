@@ -804,6 +804,13 @@ async function plentyJob(env) {
   };
   try {
     const r = await syncPlentyOrders(env, lines, { dryRun: env.PLENTY_DRY_RUN === "1" });
+    if (r.fehler.length && token) {
+      try {
+        const d = await adminGql(env, token, "{currentAppInstallation{accessScopes{handle}}}");
+        console.log("Plenty-Namen Token-Rechte", d.currentAppInstallation.accessScopes.map((x) => x.handle).join(","), "frisch:", token !== env.SHOPIFY_ADMIN_TOKEN);
+      } catch (e) {
+      }
+    }
     if (r.status || r.offen || r.fehler.length) console.log("Plenty-Namen", JSON.stringify(r.status || { offen: r.offen, geaendert: r.geaendert, uebersprungen: r.uebersprungen, fehler: r.fehler }));
     return r;
   } catch (e) {
