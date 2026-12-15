@@ -240,6 +240,23 @@ async function getAccessToken(env) {
   if (!data.access_token) throw new Error("Shopify lieferte keinen Zugangstoken.");
   return data.access_token;
 }
+async function getFreshAccessToken(env) {
+  if (env.SHOPIFY_CLIENT_ID && env.SHOPIFY_CLIENT_SECRET) {
+    try {
+      const res = await fetch("https://" + env.SHOPIFY_SHOP_DOMAIN + "/admin/oauth/access_token", {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({ grant_type: "client_credentials", client_id: env.SHOPIFY_CLIENT_ID, client_secret: env.SHOPIFY_CLIENT_SECRET })
+      });
+      if (res.ok) {
+        const d = await res.json();
+        if (d.access_token) return d.access_token;
+      }
+    } catch (e) {
+    }
+  }
+  return getAccessToken(env);
+}
 async function adminGql(env, token, query, variables) {
   const res = await fetch("https://" + env.SHOPIFY_SHOP_DOMAIN + "/admin/api/" + PRODUCT_API_VERSION + "/graphql.json", {
     method: "POST",
@@ -782,7 +799,7 @@ async function loadShopifyOrderLines(env, token, orderNumericId) {
 async function plentyJob(env) {
   let token = null;
   const lines = async (id) => {
-    token = token || await getAccessToken(env);
+    token = token || await getFreshAccessToken(env);
     return loadShopifyOrderLines(env, token, id);
   };
   try {
