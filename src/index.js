@@ -1,3 +1,4 @@
+import { syncPlentyOrders } from "./plenty.js";
 import PRICING from "./pricing-data.json";
 import FRAMES from "./frames-config.json";
 import { makeFramePricer } from "./frames.js";
@@ -773,6 +774,25 @@ async function cleanupOldAutoProducts(env, token) {
   }
   return n;
 }
+async function loadShopifyOrderLines(env, token, orderNumericId) {
+  const d = await adminGql(env, token, "query($id:ID!){order(id:$id){lineItems(first:50){nodes{id title variantTitle customAttributes{key value}}}}}", { id: "gid://shopify/Order/" + orderNumericId });
+  const nodes = d.order && d.order.lineItems ? d.order.lineItems.nodes : [];
+  return nodes.map((n) => ({ lineItemId: String(n.id).split("/").pop(), title: n.title, variantTitle: n.variantTitle, customAttributes: n.customAttributes }));
+}
+async function plentyJob(env) {
+  let token = null;
+  const lines = async (id) => {
+    token = token || await getAccessToken(env);
+    return loadShopifyOrderLines(env, token, id);
+  };
+  try {
+    const r = await syncPlentyOrders(env, lines, { dryRun: env.PLENTY_DRY_RUN === "1" });
+    if (r.status || r.offen || r.fehler.length) console.log("Plenty-Namen", JSON.stringify(r.status || { offen: r.offen, geaendert: r.geaendert, uebersprungen: r.uebersprungen, fehler: r.fehler }));
+    return r;
+  } catch (e) {
+    console.log("Plenty-Namen Fehler", String(e.message || e).slice(0, 160));
+  }
+}
 async function scheduledJob(env) {
   const token = await getAccessToken(env), out = {};
   try {
@@ -865,7 +885,7 @@ async function handleShare(request, env, corsHeaders, pathname) {
 }
 export default {
   async scheduled(event, env, ctx) {
-    ctx.waitUntil(scheduledJob(env));
+    ctx.waitUntil(event.cron === "*/2 * * * *" ? plentyJob(env) : scheduledJob(env));
   },
   async fetch(request, env, ctx) {
     const origin = request.headers.get("Origin") || "";

@@ -10,7 +10,9 @@ workers_dev = true
 SHOPIFY_SHOP_DOMAIN = "b8x6hc-0h.myshopify.com"
 WORKER_URL = "https://plissee-pricing-worker.bessambaschar.workers.dev"
 ALLOWED_ORIGIN = "https://emscraft24.de,https://www.emscraft24.de"
+PLENTY_URL = "https://p68718.my.plentysystems.com"
+PLENTY_USER = "plissee-auftraege"
 
 # Aufräum-Job: alle 15 Minuten (legt den Bestell-Webhook bei Bedarf an, löscht nicht bestätigte Varianten nach 24 Stunden, bestätigte nach 14 Tagen)
 [triggers]
-crons = ["*/15 * * * *"]
+crons = ["*/15 * * * *", "*/2 * * * *"]
