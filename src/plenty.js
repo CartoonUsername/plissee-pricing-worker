@@ -107,3 +107,51 @@ export async function syncPlentyOrders(env, loadShopifyOrder, opts) {
   }
   return result;
 }
+
+const TRACK_DAYS_BACK = 5;
+
+function trackingSinceIso(now) {
+  const d = new Date(now - TRACK_DAYS_BACK * 864e5);
+  const p = (n) => String(n).padStart(2, "0");
+  return d.getUTCFullYear() + "-" + p(d.getUTCMonth() + 1) + "-" + p(d.getUTCDate()) + "T00:00:00+00:00";
+}
+
+export async function syncPlentyTracking(env, fulfillInShopify, opts) {
+  const o = opts || {};
+  if (!env.PLENTY_URL || !env.PLENTY_USER || !env.PLENTY_PASS) return { status: "nicht eingerichtet" };
+  const base = env.PLENTY_URL.replace(/\/+$/, "");
+  const token = await plentyLogin(env);
+  const h = { Authorization: "Bearer " + token };
+  const result = { geprueft: 0, ohneNummer: 0, ohneShopify: 0, angelegt: 0, schonErledigt: 0, fehler: [], plan: [] };
+  for (let page = 1; page <= 5; page++) {
+    const url = base + "/rest/orders?itemsPerPage=100&page=" + page + "&statusFrom=7&statusTo=7.99&with[]=shippingPackages&with[]=properties&updatedAtFrom=" + encodeURIComponent(trackingSinceIso(o.now || Date.now()));
+    const res = await fetch(url, { headers: h });
+    if (!res.ok) throw new Error("Plenty-Versandaufträge " + res.status);
+    const body = await res.json();
+    const list = body.entries || [];
+    for (const order of list) {
+      if (order.typeId !== 1) continue;
+      result.geprueft++;
+      const prop = (order.properties || []).find((p) => p.typeId === PROP_SHOPIFY_ORDER_ID);
+      if (!prop || !/^\d+$/.test(String(prop.value))) {
+        result.ohneShopify++;
+        continue;
+      }
+      const numbers = [...new Set((order.shippingPackages || []).map((p) => String(p.packageNumber || "").trim()).filter(Boolean))];
+      if (!numbers.length) {
+        result.ohneNummer++;
+        continue;
+      }
+      try {
+        const r = await fulfillInShopify(String(prop.value), numbers, !!o.dryRun);
+        if (r === "angelegt") result.angelegt++;
+        else if (r === "schon erledigt") result.schonErledigt++;
+        else result.plan.push({ orderId: order.id, shopify: String(prop.value), numbers, aktion: r });
+      } catch (e) {
+        result.fehler.push(order.id + ": " + String(e.message || e).slice(0, 160));
+      }
+    }
+    if (body.isLastPage !== false || list.length < 100) break;
+  }
+  return result;
+}

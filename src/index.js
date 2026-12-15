@@ -1,4 +1,4 @@
-import { syncPlentyOrders } from "./plenty.js";
+import { syncPlentyOrders, syncPlentyTracking } from "./plenty.js";
 import PRICING from "./pricing-data.json";
 import FRAMES from "./frames-config.json";
 import { makeFramePricer } from "./frames.js";
@@ -817,6 +817,42 @@ async function plentyJob(env) {
     console.log("Plenty-Namen Fehler", String(e.message || e).slice(0, 160));
   }
 }
+function carrierFromNumber(n) {
+  const x = String(n || "").replace(/\s+/g, "");
+  if (/^1Z[0-9A-Z]{16}$/i.test(x)) return "UPS";
+  if (/^0034\d{16}$/.test(x) || /^JJD\d{18,}$/i.test(x)) return "DHL";
+  if (/^\d{11,12}$/.test(x)) return "GLS";
+  return null;
+}
+async function fulfillShopifyOrder(env, token, orderNumericId, numbers, dryRun) {
+  const d = await adminGql(env, token, "query($id:ID!){order(id:$id){fulfillmentOrders(first:20){nodes{id status}}}}", { id: "gid://shopify/Order/" + orderNumericId });
+  const nodes = d.order && d.order.fulfillmentOrders ? d.order.fulfillmentOrders.nodes : [];
+  const open = nodes.filter((n) => n.status === "OPEN" || n.status === "IN_PROGRESS");
+  if (!open.length) return "schon erledigt";
+  if (dryRun) return "wuerde anlegen";
+  const tracking = { numbers };
+  const company = carrierFromNumber(numbers[0]);
+  if (company && numbers.every((n) => carrierFromNumber(n) === company)) tracking.company = company;
+  const r = await adminGql(env, token, "mutation($f:FulfillmentInput!){fulfillmentCreate(fulfillment:$f){fulfillment{id status} userErrors{message}}}", {
+    f: { notifyCustomer: true, trackingInfo: tracking, lineItemsByFulfillmentOrder: open.map((n) => ({ fulfillmentOrderId: n.id })) }
+  });
+  userErr(r.fulfillmentCreate);
+  return "angelegt";
+}
+async function trackingJob(env) {
+  let token = null;
+  const fulfill = async (id, numbers, dry) => {
+    token = token || await getFreshAccessToken(env);
+    return fulfillShopifyOrder(env, token, id, numbers, dry);
+  };
+  try {
+    const r = await syncPlentyTracking(env, fulfill, { dryRun: env.PLENTY_DRY_RUN === "1" });
+    if (r.angelegt || r.fehler.length || r.plan.length) console.log("Plenty-Sendungen", JSON.stringify(r));
+    return r;
+  } catch (e) {
+    console.log("Plenty-Sendungen Fehler", String(e.message || e).slice(0, 160));
+  }
+}
 async function scheduledJob(env) {
   const token = await getAccessToken(env), out = {};
   try {
@@ -909,7 +945,7 @@ async function handleShare(request, env, corsHeaders, pathname) {
 }
 export default {
   async scheduled(event, env, ctx) {
-    ctx.waitUntil(event.cron === "*/2 * * * *" ? plentyJob(env) : scheduledJob(env));
+    ctx.waitUntil(event.cron === "*/2 * * * *" ? Promise.all([plentyJob(env), trackingJob(env)]) : scheduledJob(env));
   },
   async fetch(request, env, ctx) {
     const origin = request.headers.get("Origin") || "";
