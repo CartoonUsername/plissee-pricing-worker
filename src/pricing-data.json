@@ -47,87 +47,87 @@
     },
     "fabric_1": {
       "type": "fabric",
-      "name": "510",
+      "name": "20510",
       "surcharge": 0
     },
     "fabric_2": {
       "type": "fabric",
-      "name": "550",
+      "name": "20550",
       "surcharge": 0
     },
     "fabric_3": {
       "type": "fabric",
-      "name": "570",
+      "name": "20570",
       "surcharge": 0
     },
     "fabric_4": {
       "type": "fabric",
-      "name": "580",
+      "name": "20580",
       "surcharge": 0
     },
     "fabric_5": {
       "type": "fabric",
-      "name": "600",
+      "name": "20600",
       "surcharge": 0
     },
     "fabric_6": {
       "type": "fabric",
-      "name": "610",
+      "name": "20610",
       "surcharge": 0
     },
     "fabric_7": {
       "type": "fabric",
-      "name": "620",
+      "name": "20620",
       "surcharge": 0
     },
     "fabric_8": {
       "type": "fabric",
-      "name": "630",
+      "name": "20630",
       "surcharge": 0
     },
     "fabric_9": {
       "type": "fabric",
-      "name": "660",
+      "name": "20660",
       "surcharge": 0
     },
     "fabric_10": {
       "type": "fabric",
-      "name": "680",
+      "name": "20680",
       "surcharge": 0
     },
     "fabric_11": {
       "type": "fabric",
-      "name": "690",
+      "name": "20690",
       "surcharge": 0
     },
     "fabric_12": {
       "type": "fabric",
-      "name": "703",
+      "name": "20703",
       "surcharge": 0
     },
     "fabric_13": {
       "type": "fabric",
-      "name": "780",
+      "name": "20780",
       "surcharge": 0
     },
     "fabric_14": {
       "type": "fabric",
-      "name": "9203",
+      "name": "20203",
       "surcharge": 0
     },
     "fabric_15": {
       "type": "fabric",
-      "name": "9224",
+      "name": "20224",
       "surcharge": 0
     },
     "fabric_16": {
       "type": "fabric",
-      "name": "9225",
+      "name": "20225",
       "surcharge": 0
     },
     "fabric_17": {
       "type": "fabric",
-      "name": "Himmel",
+      "name": "20900",
       "surcharge": 0
     },
     "fabric_19": {
@@ -404,6 +404,96 @@
       "type": "fabric",
       "name": "40612",
       "surcharge": 48.4
+    },
+    "fabric_10101": {
+      "type": "fabric",
+      "name": "10101",
+      "surcharge": 0
+    },
+    "fabric_10102": {
+      "type": "fabric",
+      "name": "10102",
+      "surcharge": 0
+    },
+    "fabric_10103": {
+      "type": "fabric",
+      "name": "10103",
+      "surcharge": 0
+    },
+    "fabric_10104": {
+      "type": "fabric",
+      "name": "10104",
+      "surcharge": 0
+    },
+    "fabric_10105": {
+      "type": "fabric",
+      "name": "10105",
+      "surcharge": 0
+    },
+    "fabric_10106": {
+      "type": "fabric",
+      "name": "10106",
+      "surcharge": 0
+    },
+    "fabric_10108": {
+      "type": "fabric",
+      "name": "10108",
+      "surcharge": 0
+    },
+    "fabric_10109": {
+      "type": "fabric",
+      "name": "10109",
+      "surcharge": 0
+    },
+    "fabric_10111": {
+      "type": "fabric",
+      "name": "10111",
+      "surcharge": 0
+    },
+    "fabric_10112": {
+      "type": "fabric",
+      "name": "10112",
+      "surcharge": 0
+    },
+    "fabric_10113": {
+      "type": "fabric",
+      "name": "10113",
+      "surcharge": 0
+    },
+    "fabric_10116": {
+      "type": "fabric",
+      "name": "10116",
+      "surcharge": 0
+    },
+    "fabric_10119": {
+      "type": "fabric",
+      "name": "10119",
+      "surcharge": 0
+    },
+    "fabric_10123": {
+      "type": "fabric",
+      "name": "10123",
+      "surcharge": 0
+    },
+    "fabric_10124": {
+      "type": "fabric",
+      "name": "10124",
+      "surcharge": 0
+    },
+    "fabric_10125": {
+      "type": "fabric",
+      "name": "10125",
+      "surcharge": 0
+    },
+    "fabric_10126": {
+      "type": "fabric",
+      "name": "10126",
+      "surcharge": 0
+    },
+    "fabric_10129": {
+      "type": "fabric",
+      "name": "10129",
+      "surcharge": 0
     }
   },
   "table": {
@@ -503,13 +593,7 @@
     },
     "zbNet": -3,
     "flat": {
-      "40612": 48.4,
-      "510": 0,
-      "550": 0,
-      "570": 0,
-      "580": 0,
-      "703": 0,
-      "780": 0
+      "40612": 48.4
     }
   }
 }
