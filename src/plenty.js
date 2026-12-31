@@ -1,8 +1,18 @@
+import FARBEN from "./otto-farben.json";
+
 const BARE_NAME = "plissee nach maß";
+const MARKET_SKU = /\bEB-(PL|WP)-(OB|ZB)-([A-Z0-9]+)-B(\d{2,3})-H(\d{2,3})\b/;
+const TEXT_SKU = /\b(\d{5}|Waben)-([A-Za-z]+)-(\d{2,3})x(\d{2,3})-(ohne|mit)Bohren\b/;
+const MARKET_PROFILE = "Weiß";
+const EBAY_HINT = "eBay: Wunschmaß und Schienenfarbe in der Kundennachricht prüfen";
+const NAMED = /^\s*plissee nach maß - /i;
+const EBAY_REFERRER = 2;
+const EBAY_ORDER_ID = /^\d{2}-\d{5}-\d{5}$/;
 const PROP_SHOPIFY_ORDER_ID = 7;
 const ITEM_PROP_VARIANT_ID = 17;
 const DAYS_BACK = 4;
 const MAX_NAME = 250;
+const MAX_PAGES = 10;
 
 export function buildItemName(line) {
   const attrs = {};
@@ -36,6 +46,45 @@ export function buildItemName(line) {
   return parts.join(" - ").slice(0, MAX_NAME);
 }
 
+function skuName(label) {
+  return label.replace(/ä/g, "ae").replace(/ö/g, "oe").replace(/ü/g, "ue").replace(/ß/g, "ss").replace(/ /g, "");
+}
+
+function readSku(text) {
+  const code = text.match(MARKET_SKU);
+  if (code) return { key: code[1] + "-" + code[3], mount: code[2], width: code[4], height: code[5] };
+  const words = text.match(TEXT_SKU);
+  if (!words) return null;
+  const key = Object.keys(FARBEN).find((k) => {
+    const [, fabric, label] = FARBEN[k];
+    return (words[1] === "Waben" ? k.startsWith("WP-") : fabric === words[1]) && skuName(label) === words[2];
+  });
+  return key ? { key, mount: words[5] === "ohne" ? "OB" : "ZB", width: words[3], height: words[4] } : null;
+}
+
+export function buildMarketItemName(item, ebay) {
+  const sku = readSku(JSON.stringify(item));
+  if (!sku) return null;
+  const color = FARBEN[sku.key];
+  if (!color) return null;
+  const [design, fabric, label] = color;
+  const size = sku.width + "×" + sku.height + " cm";
+  return [
+    "Plissee nach Maß",
+    (design + " " + fabric).trim(),
+    size + " – " + label + (fabric && fabric !== label ? " (" + fabric + ")" : ""),
+    ebay ? "" : "Schiene " + MARKET_PROFILE + " · Halter " + MARKET_PROFILE,
+    sku.mount === "ZB" ? "zum Bohren" : "ohne Bohren",
+    ebay ? EBAY_HINT : ""
+  ].filter(Boolean).join(" - ").slice(0, MAX_NAME);
+}
+
+function fromEbay(order) {
+  const referrers = [order.referrerId, ...(order.orderItems || []).map((it) => it.referrerId)];
+  if (referrers.some((r) => Math.floor(Number(r)) === EBAY_REFERRER)) return true;
+  return (order.properties || []).some((p) => p.typeId === PROP_SHOPIFY_ORDER_ID && EBAY_ORDER_ID.test(String(p.value)));
+}
+
 async function plentyLogin(env) {
   const res = await fetch(env.PLENTY_URL.replace(/\/+$/, "") + "/rest/login", {
     method: "POST",
@@ -59,14 +108,47 @@ export async function syncPlentyOrders(env, loadShopifyOrder, opts) {
   const base = env.PLENTY_URL.replace(/\/+$/, "");
   const token = await plentyLogin(env);
   const h = { Authorization: "Bearer " + token, "Content-Type": "application/json" };
-  const url = base + "/rest/orders?itemsPerPage=100&page=1&with[]=orderItems&with[]=orderItems.properties&with[]=properties&createdAtFrom=" + encodeURIComponent(sinceIso(o.now || Date.now()));
-  const res = await fetch(url, { headers: h });
-  if (!res.ok) throw new Error("Plenty-Aufträge " + res.status);
-  const list = (await res.json()).entries || [];
+  const query = "/rest/orders?itemsPerPage=100&with[]=orderItems&with[]=orderItems.properties&with[]=properties&createdAtFrom=" + encodeURIComponent(sinceIso(o.now || Date.now()));
+  const list = [];
+  for (let page = 1; page <= MAX_PAGES; page++) {
+    const res = await fetch(base + query + "&page=" + page, { headers: h });
+    if (!res.ok) throw new Error("Plenty-Aufträge " + res.status);
+    const body = await res.json();
+    const entries = body.entries || [];
+    list.push(...entries);
+    if (body.isLastPage !== false || !entries.length) break;
+  }
   const importStatus = Number(env.PLENTY_IMPORT_STATUS || 4);
   const targetStatus = env.PLENTY_PLISSEE_STATUS ? Number(env.PLENTY_PLISSEE_STATUS) : null;
   const result = { geprueft: list.length, offen: 0, geaendert: 0, statusGesetzt: 0, uebersprungen: 0, fehler: [], plan: [] };
+  const applyNames = async (order, updates) => {
+    const setStatus = targetStatus !== null && Number(order.statusId) === importStatus;
+    result.plan.push({ orderId: order.id, updates, status: setStatus ? targetStatus : null });
+    if (o.dryRun) return;
+    const put = await fetch(base + "/rest/orders/" + order.id, { method: "PUT", headers: h, body: JSON.stringify({ orderItems: updates }) });
+    if (!put.ok) throw new Error("Plenty-Änderung " + put.status + " " + (await put.text()).slice(0, 120));
+    result.geaendert += updates.length;
+    if (setStatus) {
+      const st = await fetch(base + "/rest/orders/" + order.id, { method: "PUT", headers: h, body: JSON.stringify({ statusId: targetStatus }) });
+      if (!st.ok) throw new Error("Plenty-Status " + st.status + " " + (await st.text()).slice(0, 120));
+      result.statusGesetzt++;
+    }
+  };
   for (const order of list) {
+    const ebay = fromEbay(order);
+    const market = (Number(order.statusId) >= 6 ? [] : order.orderItems || [])
+      .filter((it) => !NAMED.test(String(it.orderItemName || "")))
+      .map((it) => ({ it, name: buildMarketItemName(it, ebay) }))
+      .filter((x) => x.name);
+    if (market.length) {
+      result.offen += market.length;
+      try {
+        await applyNames(order, market.map((x) => ({ id: x.it.id, orderItemName: x.name })));
+      } catch (e) {
+        result.fehler.push(order.id + ": " + String(e.message || e).slice(0, 140));
+      }
+      continue;
+    }
     const bare = (order.orderItems || []).filter((it) => it.typeId === 9 && String(it.orderItemName || "").trim().toLowerCase() === BARE_NAME);
     if (!bare.length) continue;
     result.offen += bare.length;
@@ -90,17 +172,7 @@ export async function syncPlentyOrders(env, loadShopifyOrder, opts) {
         updates.push({ id: it.id, orderItemName: buildItemName(line) });
       }
       if (!updates.length) continue;
-      const setStatus = targetStatus !== null && Number(order.statusId) === importStatus;
-      result.plan.push({ orderId: order.id, updates, status: setStatus ? targetStatus : null });
-      if (o.dryRun) continue;
-      const put = await fetch(base + "/rest/orders/" + order.id, { method: "PUT", headers: h, body: JSON.stringify({ orderItems: updates }) });
-      if (!put.ok) throw new Error("Plenty-Änderung " + put.status + " " + (await put.text()).slice(0, 120));
-      result.geaendert += updates.length;
-      if (setStatus) {
-        const st = await fetch(base + "/rest/orders/" + order.id, { method: "PUT", headers: h, body: JSON.stringify({ statusId: targetStatus }) });
-        if (!st.ok) throw new Error("Plenty-Status " + st.status + " " + (await st.text()).slice(0, 120));
-        result.statusGesetzt++;
-      }
+      await applyNames(order, updates);
     } catch (e) {
       result.fehler.push(order.id + ": " + String(e.message || e).slice(0, 140));
     }
